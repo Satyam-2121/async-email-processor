@@ -1,6 +1,6 @@
 import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
-import { enqueueEmail, isEmailQueueReady } from "./queues/emailQueue";
+import { emailQueue, enqueueEmail, isEmailQueueReady } from "./queues/emailQueue";
 
 const app = express();
 
@@ -62,6 +62,28 @@ app.use(handleJsonErrors);
 
 const port = Number(process.env.PORT ?? 3000);
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`Server running on port ${port}`);
 });
+
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  server.close(async (error) => {
+    if (error) {
+      console.error("Could not close email API server:", error);
+      process.exitCode = 1;
+    }
+    try {
+      await emailQueue.close();
+    } catch (error) {
+      console.error("Could not close email queue:", error);
+      process.exitCode = 1;
+    }
+  });
+}
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
