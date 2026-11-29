@@ -82,7 +82,7 @@ test("email producer rejects before Redis starts and during outages, then recove
 }, async (t) => {
   const port = await freePort();
   let redis;
-  const { emailQueue: queue, enqueueEmail } = loadQueue(port);
+  const { emailQueue: queue, enqueueEmail, isEmailQueueReady } = loadQueue(port);
   t.after(async () => {
     try {
       await queue.close();
@@ -90,16 +90,19 @@ test("email producer rejects before Redis starts and during outages, then recove
       await stopRedis(redis);
     }
   });
+  assert.equal(await isEmailQueueReady(), false);
   await assert.rejects(enqueueEmail("startup@example.com"), /queue is not ready/);
   assert.doesNotThrow(() => queue.emit("error", new Error("Redis unavailable")));
   redis = await startRedis(port);
   const client = await queue.waitUntilReady();
+  assert.equal(await isEmailQueueReady(), true);
   const job = await enqueueEmail("before@example.com");
   assert.ok(job.id);
 
   const disconnected = new Promise((resolve) => queue.once("ioredis:close", resolve));
   await stopRedis(redis);
   await disconnected;
+  assert.equal(await isEmailQueueReady(), false);
   await assert.rejects(Promise.race([
     enqueueEmail("during@example.com"),
     delay(1500).then(() => { throw new Error("Email request remained pending"); }),
@@ -107,6 +110,7 @@ test("email producer rejects before Redis starts and during outages, then recove
 
   redis = await startRedis(port);
   while (client.status !== "ready") await delay(20);
+  assert.equal(await isEmailQueueReady(), true);
   const recovered = await enqueueEmail("after@example.com");
   assert.ok(recovered.id);
   assert.equal(await queue.getWaitingCount(), 1);

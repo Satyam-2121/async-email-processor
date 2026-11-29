@@ -1,6 +1,6 @@
 import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
-import { enqueueEmail } from "./queues/emailQueue";
+import { enqueueEmail, isEmailQueueReady } from "./queues/emailQueue";
 
 const app = express();
 
@@ -9,6 +9,13 @@ app.use(cors());
 app.get("/", (req, res) => {
   res.send("Server is running!");
 });
+
+app.get("/ready", async (_req, res) => {
+  const ready = await isEmailQueueReady();
+  res.set("Cache-Control", "no-store");
+  return res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+});
+
 app.use(express.json());
 
 

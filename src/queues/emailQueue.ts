@@ -35,3 +35,10 @@ export async function enqueueEmail(email: string) {
     },
   });
 }
+
+export async function isEmailQueueReady() {
+  if (!initialized) return false;
+
+  const client = await emailQueue.client;
+  return client.status === "ready";
+}
