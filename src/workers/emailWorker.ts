@@ -2,11 +2,18 @@ import { UnrecoverableError, Worker } from "bullmq";
 import nodemailer from "nodemailer";
 import { redisConnection } from "../redisConnection";
 
+const emailUser = process.env.EMAIL_USER?.trim();
+const emailPassword = process.env.EMAIL_PASS;
+
+if (!emailUser || !emailPassword?.trim()) {
+  throw new Error("Set EMAIL_USER and EMAIL_PASS before starting the email worker.");
+}
+
 const transporter = nodemailer.createTransport({
   service: "gmail",
   auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
+    user: emailUser,
+    pass: emailPassword,
   },
 });
 
@@ -17,7 +24,7 @@ const worker = new Worker(
 
     try {
       await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: emailUser,
         to: job.data.email,
         subject: "Test Email from BullMQ",
         text: "Hello! This email was sent asynchronously using Redis + BullMQ.",
