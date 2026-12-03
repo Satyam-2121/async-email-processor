@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
+const { once } = require("node:events");
 const { readFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const path = require("node:path");
@@ -20,11 +21,14 @@ async function freePort() {
   return port;
 }
 
-async function startRedis(port) {
-  const process = spawn("redis-server", [
+function startRedis(port) {
+  return spawn("redis-server", [
     "--bind", "127.0.0.1", "--port", String(port),
     "--save", "", "--appendonly", "no",
   ], { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+async function waitForRedis(process) {
   await new Promise((resolve, reject) => {
     let output = "";
     process.once("error", reject);
@@ -34,15 +38,13 @@ async function startRedis(port) {
       if (output.includes("Ready to accept connections")) resolve();
     });
   });
-  return process;
 }
 
 async function stopRedis(process) {
-  if (!process || process.exitCode !== null) return;
-  await new Promise((resolve) => {
-    process.once("exit", resolve);
-    process.kill("SIGTERM");
-  });
+  if (!process?.pid || process.exitCode !== null || process.signalCode !== null) return;
+  const exited = once(process, "exit");
+  process.kill("SIGTERM");
+  await exited;
 }
 
 function loadModule(file, env, loadDependency) {
@@ -82,34 +84,40 @@ test("email producer rejects before Redis starts and during outages, then recove
 }, async (t) => {
   const port = await freePort();
   let redis;
+  let client;
   const { emailQueue: queue, enqueueEmail, isEmailQueueReady } = loadQueue(port);
   t.after(async () => {
     try {
-      await queue.close();
+      // QUIT cannot be sent during an outage because offline commands are disabled.
+      if (!client || client.status === "ready") await queue.close();
     } finally {
+      client?.disconnect();
       await stopRedis(redis);
     }
   });
   assert.equal(await isEmailQueueReady(), false);
   await assert.rejects(enqueueEmail("startup@example.com"), /queue is not ready/);
   assert.doesNotThrow(() => queue.emit("error", new Error("Redis unavailable")));
-  redis = await startRedis(port);
-  const client = await queue.waitUntilReady();
+  redis = startRedis(port);
+  await waitForRedis(redis);
+  client = await queue.waitUntilReady();
   assert.equal(await isEmailQueueReady(), true);
   const job = await enqueueEmail("before@example.com");
   assert.ok(job.id);
 
-  const disconnected = new Promise((resolve) => queue.once("ioredis:close", resolve));
-  await stopRedis(redis);
-  await disconnected;
+  await Promise.all([
+    once(queue, "ioredis:close", { signal: t.signal }),
+    stopRedis(redis),
+  ]);
   assert.equal(await isEmailQueueReady(), false);
   await assert.rejects(Promise.race([
     enqueueEmail("during@example.com"),
     delay(1500).then(() => { throw new Error("Email request remained pending"); }),
   ]), /enableOfflineQueue|Stream isn't writeable/);
 
-  redis = await startRedis(port);
-  while (client.status !== "ready") await delay(20);
+  redis = startRedis(port);
+  await waitForRedis(redis);
+  while (client.status !== "ready") await delay(20, undefined, { signal: t.signal });
   assert.equal(await isEmailQueueReady(), true);
   const recovered = await enqueueEmail("after@example.com");
   assert.ok(recovered.id);
