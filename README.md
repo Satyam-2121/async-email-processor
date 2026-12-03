@@ -1,0 +1,47 @@
+# Async Email Processor
+
+An Express API queues email jobs in Redis through BullMQ. A separate worker sends
+the emails through Gmail SMTP. A job ID acknowledges that the request was queued,
+not that the email arrived.
+
+## Run locally
+
+Requires Node.js, npm, and a local Redis server. From the repository root:
+
+```sh
+npm ci
+cp .env.example .env
+redis-server
+```
+
+In a second terminal, run the API with `npm run dev`. It defaults to port 3000
+and reads `REDIS_HOST` and `REDIS_PORT` from the environment or `.env`.
+
+```sh
+curl -i http://localhost:3000/ready
+```
+
+The readiness endpoint returns 200 when Redis is ready and 503 while it is
+unavailable. It does not check SMTP delivery or whether a worker is running.
+
+To send emails, set `EMAIL_USER` and `EMAIL_PASS` in `.env` using a Gmail address
+and its app password. In a third terminal, from the repository root, start the
+worker with `npx ts-node src/workers/emailWorker.ts`. Keep credentials out of Git.
+The API can enqueue jobs without the worker; only start the worker when you
+intend to send queued email.
+
+```sh
+curl -i -X POST http://localhost:3000/send-email \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com"}'
+```
+
+Use an address you control if testing delivery. The response includes a
+`jobId` when Redis accepts the job. This API has no authentication, so keep
+it private; do not expose it to the internet as-is.
+
+## Checks
+
+Run `npm test` and `npx tsc --noEmit` from the repository root. The queue
+integration test uses a temporary Redis instance and is skipped if
+`redis-server` is not installed. It does not send real email.
