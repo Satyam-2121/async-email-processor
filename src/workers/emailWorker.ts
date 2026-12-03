@@ -56,6 +56,11 @@ worker.on("failed", (job, err) => {
   console.log(err.message);
 });
 
+// Connection errors are separate from individual delivery failures.
+worker.on("error", (error) => {
+  console.error("Email worker error:", error.message);
+});
+
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
