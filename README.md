@@ -29,6 +29,8 @@ and its app password. In a third terminal, from the repository root, start the
 worker with `npx ts-node src/workers/emailWorker.ts`. Keep credentials out of Git.
 The API can enqueue jobs without the worker; only start the worker when you
 intend to send queued email.
+Each SMTP connection or greeting can take up to 10 seconds, and an idle
+SMTP connection closes after 60 seconds.
 
 ```sh
 curl -i -X POST http://localhost:3000/send-email \

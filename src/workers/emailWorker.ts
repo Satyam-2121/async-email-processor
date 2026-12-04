@@ -11,6 +11,9 @@ if (!emailUser || !emailPassword?.trim()) {
 
 const transporter = nodemailer.createTransport({
   service: "gmail",
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 60_000,
   auth: {
     user: emailUser,
     pass: emailPassword,
