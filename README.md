@@ -6,7 +6,7 @@ not that the email arrived.
 
 ## Run locally
 
-Requires Node.js, npm, and a local Redis server. From the repository root:
+Requires Node.js 20 or newer, npm, and a local Redis server. From the repository root:
 
 ```sh
 npm ci
