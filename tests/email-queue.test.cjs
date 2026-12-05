@@ -76,6 +76,18 @@ function loadQueue(port) {
   });
 }
 
+test("the Redis port defaults locally and rejects invalid overrides", () => {
+  const loadConfig = (port) => loadModule("redisConnection.ts", { REDIS_PORT: port }, (name) => {
+    assert.equal(name, "dotenv/config");
+    return {};
+  }).redisConnection;
+  assert.equal(loadConfig(undefined).port, 6379);
+  assert.equal(loadConfig(" 6380 ").port, 6380);
+  for (const port of ["not-a-port", "0", "1.5", "65536"]) {
+    assert.throws(() => loadConfig(port), /REDIS_PORT must be an integer/);
+  }
+});
+
 test("email producer rejects before Redis starts and during outages, then recovers", {
   timeout: 15000,
   skip: spawnSync("redis-server", ["--version"]).status !== 0
