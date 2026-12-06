@@ -29,6 +29,7 @@ export async function enqueueEmail(email: string) {
 
   return emailQueue.add("send-email", { email }, {
     attempts: 3,
+    removeOnComplete: { count: 1000 },
     backoff: {
       type: "exponential",
       delay: 1000,
