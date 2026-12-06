@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "ts-node-dev src/server.ts",
+    "worker": "ts-node src/workers/emailWorker.ts",
     "test": "node --test tests/*.test.cjs"
   },
   "keywords": [],
