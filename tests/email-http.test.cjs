@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const express = require("express");
 const ts = require("typescript");
 
-test("the email API returns JSON for unsupported request encodings", async (t) => {
+async function startApi(t, queue) {
   const source = readFileSync(path.join(__dirname, "../src/server.ts"), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, esModuleInterop: true,
@@ -15,15 +15,12 @@ test("the email API returns JSON for unsupported request encodings", async (t) =
   const app = express();
   app.listen = () => {};
   const fakeExpress = Object.assign(() => app, { json: express.json });
-  let queued = 0;
   vm.runInNewContext(compiled, {
-    exports: {}, process: { env: {}, on() {} }, console,
+    exports: {}, process: { env: {}, on() {} }, console: { ...console, error() {} },
     require(name) {
       if (name === "express") return fakeExpress;
       if (name === "cors") return require("cors");
-      if (name === "./queues/emailQueue") {
-        return { async enqueueEmail() { queued++; return { id: "1" }; } };
-      }
+      if (name === "./queues/emailQueue") return queue;
       throw new Error("Unexpected import: " + name);
     },
   });
@@ -33,7 +30,13 @@ test("the email API returns JSON for unsupported request encodings", async (t) =
     server.listen(0, "127.0.0.1", resolve);
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const endpoint = "http://127.0.0.1:" + server.address().port + "/send-email";
+  return "http://127.0.0.1:" + server.address().port;
+}
+
+test("the email API returns JSON for unsupported request encodings", async (t) => {
+  let queued = 0;
+  const base = await startApi(t, { async enqueueEmail() { queued++; return { id: "1" }; } });
+  const endpoint = base + "/send-email";
   for (const headers of [
     { "content-type": "application/json; charset=iso-8859-1" },
     { "content-type": "application/json", "content-encoding": "unsupported" },
@@ -45,4 +48,21 @@ test("the email API returns JSON for unsupported request encodings", async (t) =
     });
   }
   assert.equal(queued, 0);
+});
+
+test("readiness stays a non-cacheable JSON probe when checking Redis fails", async (t) => {
+  let state = "ready";
+  const base = await startApi(t, {
+    async isEmailQueueReady() {
+      if (state === "error") throw new Error("Redis disconnected");
+      return state === "ready";
+    },
+  });
+  for (const [next, status] of [["ready", 200], ["unavailable", 503], ["error", 503]]) {
+    state = next;
+    const res = await fetch(base + "/ready");
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await res.json(), { status: status === 200 ? "ready" : "unavailable" });
+  }
 });

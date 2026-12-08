@@ -11,9 +11,14 @@ app.get("/", (req, res) => {
 });
 
 app.get("/ready", async (_req, res) => {
-  const ready = await isEmailQueueReady();
   res.set("Cache-Control", "no-store");
-  return res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+  try {
+    const ready = await isEmailQueueReady();
+    return res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+  } catch (error) {
+    console.error("Email queue readiness check failed:", error);
+    return res.status(503).json({ status: "unavailable" });
+  }
 });
 
 app.use(express.json());
