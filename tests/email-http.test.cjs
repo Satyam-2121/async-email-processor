@@ -66,3 +66,44 @@ test("readiness stays a non-cacheable JSON probe when checking Redis fails", asy
     assert.deepEqual(await res.json(), { status: status === 200 ? "ready" : "unavailable" });
   }
 });
+
+test("send-email trims valid addresses, skips invalid input, and reports queue outages", async (t) => {
+  const addresses = [];
+  let unavailable = false;
+  const base = await startApi(t, {
+    async enqueueEmail(address) {
+      addresses.push(address);
+      if (unavailable) throw new Error("Redis unavailable");
+      return { id: "job-12" };
+    },
+  });
+  const submit = (body) => fetch(base + "/send-email", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  for (const body of [{}, { email: 123 }, { email: "bad address@example.org" }]) {
+    const response = await submit(body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      success: false, message: "A valid email address is required",
+    });
+  }
+  assert.deepEqual(addresses, []);
+
+  const accepted = await submit({ email: "  test@example.org  " });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), {
+    success: true, message: "Job added to queue", jobId: "job-12",
+  });
+  assert.deepEqual(addresses, ["test@example.org"]);
+
+  unavailable = true;
+  const rejected = await submit({ email: "other@example.org" });
+  assert.equal(rejected.status, 503);
+  assert.deepEqual(await rejected.json(), {
+    success: false, message: "Email service is temporarily unavailable",
+  });
+  assert.deepEqual(addresses, ["test@example.org", "other@example.org"]);
+});
