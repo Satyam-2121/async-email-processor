@@ -1,7 +1,8 @@
 import "dotenv/config";
 
-const port = Number(process.env.REDIS_PORT?.trim() || "6379");
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
+const configuredPort = process.env.REDIS_PORT?.trim() || "6379";
+const port = Number(configuredPort);
+if (!/^\d+$/.test(configuredPort) || port < 1 || port > 65535) {
   throw new Error("REDIS_PORT must be an integer between 1 and 65535.");
 }
 
