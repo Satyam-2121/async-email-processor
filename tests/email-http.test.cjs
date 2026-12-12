@@ -107,3 +107,40 @@ test("send-email trims valid addresses, skips invalid input, and reports queue o
   });
   assert.deepEqual(addresses, ["test@example.org", "other@example.org"]);
 });
+
+
+test("shutdown drains the HTTP server before closing the email queue once", async () => {
+  const source = readFileSync(path.join(__dirname, "../src/server.ts"), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, esModuleInterop: true,
+  } }).outputText;
+  const app = express();
+  const signals = new Map();
+  const steps = [];
+  let drained;
+  app.listen = () => ({
+    close(callback) {
+      steps.push("server closing");
+      drained = callback;
+    },
+  });
+  vm.runInNewContext(compiled, {
+    exports: {},
+    process: { env: {}, on(signal, handler) { signals.set(signal, handler); } },
+    console,
+    require(name) {
+      if (name === "express") return Object.assign(() => app, { json: express.json });
+      if (name === "cors") return require("cors");
+      if (name === "./queues/emailQueue") return {
+        emailQueue: { async close() { steps.push("queue closing"); } },
+      };
+      throw new Error("Unexpected import: " + name);
+    },
+  });
+
+  signals.get("SIGTERM")();
+  signals.get("SIGINT")();
+  assert.deepEqual(steps, ["server closing"]);
+  await drained();
+  assert.deepEqual(steps, ["server closing", "queue closing"]);
+});
