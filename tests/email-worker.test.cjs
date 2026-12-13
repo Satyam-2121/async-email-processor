@@ -8,7 +8,9 @@ const ts = require("typescript");
 
 const { UnrecoverableError } = require("bullmq");
 
-function loadWorker(sendMail = async () => {}) {
+function loadWorker(sendMail = async () => {}, hooks = {}) {
+  const signals = new Map();
+  const env = { env: { EMAIL_USER: "sender@example.com", EMAIL_PASS: "test-only" }, on(signal, fn) { signals.set(signal, fn); } };
   const complaints = [];
   let worker, processJob;
   class FakeWorker extends EventEmitter {
@@ -18,6 +20,7 @@ function loadWorker(sendMail = async () => {}) {
       processJob = processor;
       worker = this;
     }
+    async close() { return hooks.closeWorker?.(); }
   }
   const source = readFileSync(path.join(__dirname, "../src/workers/emailWorker.ts"), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -27,17 +30,17 @@ function loadWorker(sendMail = async () => {}) {
   vm.runInNewContext(compiled, {
     exports: {},
     Error,
-    process: { env: { EMAIL_USER: "sender@example.com", EMAIL_PASS: "test-only" }, on() {} },
+    process: env,
     console: { log() {}, error(...args) { complaints.push(args); } },
     require(name) {
       if (name === "bullmq") return { Worker: FakeWorker, UnrecoverableError };
-      if (name === "nodemailer") return { createTransport: () => ({ sendMail }) };
+      if (name === "nodemailer") return { createTransport: () => ({ sendMail, close: () => hooks.closeTransport?.() }) };
       if (name === "../redisConnection") return { redisConnection: {} };
       throw new Error(`Unexpected import: ${name}`);
     },
   });
 
-  return { worker, processJob, complaints };
+  return { worker, processJob, complaints, signals, env };
 }
 
 test("the email worker handles Redis connection error events", () => {
@@ -65,4 +68,35 @@ test("the email worker retries temporary SMTP errors but not persistent ones", a
   failure = Object.assign(new Error("Mailbox unavailable"), { responseCode: 550 });
   await assert.rejects(() => processJob(job), error =>
     error instanceof UnrecoverableError && error.message === "Mailbox unavailable");
+});
+
+
+test("email worker shutdown waits for active jobs and closes SMTP only once", async () => {
+  const steps = [];
+  let finish;
+  const { signals } = loadWorker(undefined, {
+    closeWorker() {
+      steps.push("draining worker");
+      return new Promise(resolve => { finish = resolve; });
+    },
+    closeTransport() { steps.push("closed transport"); },
+  });
+  const stopping = signals.get("SIGTERM")();
+  await signals.get("SIGINT")();
+  assert.deepEqual(steps, ["draining worker"]);
+  finish();
+  await stopping;
+  assert.deepEqual(steps, ["draining worker", "closed transport"]);
+});
+
+test("email worker closes SMTP and signals failure if draining fails", async () => {
+  let closed = false;
+  const { signals, env, complaints } = loadWorker(undefined, {
+    closeWorker() { throw new Error("Redis disconnected"); },
+    closeTransport() { closed = true; },
+  });
+  await signals.get("SIGTERM")();
+  assert.equal(closed, true);
+  assert.equal(env.exitCode, 1);
+  assert.equal(complaints[0][0], "Could not close email worker:");
 });
