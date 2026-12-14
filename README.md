@@ -21,6 +21,9 @@ and reads `REDIS_HOST` and `REDIS_PORT` from the environment or `.env`.
 curl -i http://localhost:3000/ready
 ```
 
+To run the compiled API without the development watcher, use `npm run build`
+then `npm start`. Rebuild after changing server code.
+
 The readiness endpoint returns 200 when Redis is ready and 503 while it is
 unavailable. It does not check SMTP delivery or whether a worker is running.
 
