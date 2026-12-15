@@ -50,6 +50,25 @@ test("the email API returns JSON for unsupported request encodings", async (t) =
   assert.equal(queued, 0);
 });
 
+test("malformed and oversized JSON never reaches the email queue", async (t) => {
+  let queued = 0;
+  const base = await startApi(t, { async enqueueEmail() { queued++; return { id: "1" }; } });
+  for (const [body, status, message] of [
+    ['{"email":', 400, "Invalid JSON request body"],
+    [JSON.stringify({ email: "test@example.org", padding: "x".repeat(110 * 1024) }),
+      413, "Request body is too large"],
+  ]) {
+    const response = await fetch(base + "/send-email", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { success: false, message });
+  }
+  assert.equal(queued, 0);
+});
+
 test("readiness stays a non-cacheable JSON probe when checking Redis fails", async (t) => {
   let state = "ready";
   const base = await startApi(t, {
