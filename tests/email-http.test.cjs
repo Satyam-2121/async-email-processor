@@ -69,7 +69,7 @@ test("malformed and oversized JSON never reaches the email queue", async (t) => 
   assert.equal(queued, 0);
 });
 
-test("readiness stays a non-cacheable JSON probe when checking Redis fails", async (t) => {
+test("readiness stays uncached and recovers on the same HTTP server", async (t) => {
   let state = "ready";
   const base = await startApi(t, {
     async isEmailQueueReady() {
@@ -77,7 +77,7 @@ test("readiness stays a non-cacheable JSON probe when checking Redis fails", asy
       return state === "ready";
     },
   });
-  for (const [next, status] of [["ready", 200], ["unavailable", 503], ["error", 503]]) {
+  for (const [next, status] of [["ready", 200], ["unavailable", 503], ["error", 503], ["ready", 200]]) {
     state = next;
     const res = await fetch(base + "/ready");
     assert.equal(res.status, status);
