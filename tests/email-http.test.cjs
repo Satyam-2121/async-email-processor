@@ -163,3 +163,40 @@ test("shutdown drains the HTTP server before closing the email queue once", asyn
   await drained();
   assert.deepEqual(steps, ["server closing", "queue closing"]);
 });
+
+test("the email API still closes the queue after an HTTP shutdown error", async () => {
+  const source = readFileSync(path.join(__dirname, "../src/server.ts"), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, esModuleInterop: true,
+  } }).outputText;
+  const app = express();
+  const signals = new Map();
+  const errors = [];
+  const simulatedProcess = { env: {}, on(signal, handler) { signals.set(signal, handler); } };
+  let closeQueueCalls = 0;
+  let drained;
+  app.listen = () => ({ close(callback) { drained = callback; } });
+  vm.runInNewContext(compiled, {
+    exports: {}, process: simulatedProcess,
+    console: { error(...args) { errors.push(args); } },
+    require(name) {
+      if (name === "express") return Object.assign(() => app, { json: express.json });
+      if (name === "cors") return require("cors");
+      if (name === "./queues/emailQueue") return {
+        emailQueue: { async close() {
+          closeQueueCalls++;
+          throw new Error("queue close failed");
+        } },
+      };
+      throw new Error("Unexpected import: " + name);
+    },
+  });
+  signals.get("SIGTERM")();
+  await drained(new Error("HTTP close failed"));
+  signals.get("SIGINT")();
+  assert.equal(closeQueueCalls, 1);
+  assert.equal(simulatedProcess.exitCode, 1);
+  assert.deepEqual(errors.map(args => args[0]), [
+    "Could not close email API server:", "Could not close email queue:",
+  ]);
+});
