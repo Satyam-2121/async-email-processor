@@ -133,5 +133,12 @@ test("email producer rejects before Redis starts and during outages, then recove
   assert.equal(await isEmailQueueReady(), true);
   const recovered = await enqueueEmail("after@example.com");
   assert.ok(recovered.id);
+  const persisted = await queue.getJob(recovered.id);
+  assert.ok(persisted);
+  assert.equal(persisted.name, "send-email");
+  assert.deepEqual(persisted.data, { email: "after@example.com" });
+  assert.equal(persisted.opts.attempts, 3);
+  assert.deepEqual(persisted.opts.backoff, { type: "exponential", delay: 1000 });
+  assert.deepEqual(persisted.opts.removeOnComplete, { count: 1000 });
   assert.equal(await queue.getWaitingCount(), 1);
 });
