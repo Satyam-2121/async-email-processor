@@ -10,7 +10,7 @@ const { UnrecoverableError } = require("bullmq");
 
 function loadWorker(sendMail = async () => {}, hooks = {}) {
   const signals = new Map();
-  const env = { env: { EMAIL_USER: "sender@example.com", EMAIL_PASS: "test-only" }, on(signal, fn) { signals.set(signal, fn); } };
+  const env = { env: { EMAIL_USER: "sender@example.com", EMAIL_PASS: "test-only", ...hooks.env }, on(signal, fn) { signals.set(signal, fn); } };
   const complaints = [];
   let worker, processJob;
   class FakeWorker extends EventEmitter {
@@ -34,7 +34,7 @@ function loadWorker(sendMail = async () => {}, hooks = {}) {
     console: { log() {}, error(...args) { complaints.push(args); } },
     require(name) {
       if (name === "bullmq") return { Worker: FakeWorker, UnrecoverableError };
-      if (name === "nodemailer") return { createTransport: () => ({ sendMail, close: () => hooks.closeTransport?.() }) };
+      if (name === "nodemailer") return { createTransport: (options) => { hooks.createTransport?.(options); return { sendMail, close: () => hooks.closeTransport?.() }; } };
       if (name === "../redisConnection") return { redisConnection: {} };
       throw new Error(`Unexpected import: ${name}`);
     },
@@ -99,4 +99,25 @@ test("email worker closes SMTP and signals failure if draining fails", async () 
   assert.equal(closed, true);
   assert.equal(env.exitCode, 1);
   assert.equal(complaints[0][0], "Could not close email worker:");
+});
+
+test("the worker validates credentials before creating an SMTP transport", () => {
+  let created = 0;
+  const createTransport = () => { created++; };
+  for (const env of [
+    { EMAIL_USER: "   " },
+    { EMAIL_PASS: "   " },
+    { EMAIL_PASS: undefined },
+  ]) {
+    assert.throws(() => loadWorker(undefined, { env, createTransport }), /Set EMAIL_USER and EMAIL_PASS/);
+  }
+  assert.equal(created, 0);
+  loadWorker(undefined, { env: { EMAIL_USER: " sender@example.com " }, createTransport(options) {
+    assert.equal(options.auth.user, "sender@example.com");
+    assert.equal(options.connectionTimeout, 10000);
+    assert.equal(options.greetingTimeout, 10000);
+    assert.equal(options.socketTimeout, 60000);
+    created++;
+  } });
+  assert.equal(created, 1);
 });
