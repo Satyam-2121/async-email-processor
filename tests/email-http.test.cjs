@@ -200,3 +200,30 @@ test("the email API still closes the queue after an HTTP shutdown error", async 
     "Could not close email API server:", "Could not close email queue:",
   ]);
 });
+
+test("send-email only acknowledges a job once enqueueing completes", { timeout: 5000 }, async (t) => {
+  let release;
+  let started;
+  const queued = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { started = resolve; });
+  t.after(() => release({ id: "cleanup" }));
+  const base = await startApi(t, {
+    async enqueueEmail(address) {
+      started(address);
+      return queued;
+    },
+  });
+  const response = fetch(base + "/send-email", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: '{"email":"test@example.org"}',
+    signal: t.signal,
+  });
+  assert.equal(await entered, "test@example.org");
+  const { setTimeout: delay } = require("node:timers/promises");
+  assert.equal(await Promise.race([response.then(() => "responded"), delay(50, "pending")]), "pending");
+  release({ id: "redis-confirmed" });
+  const accepted = await response;
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).jobId, "redis-confirmed");
+});
