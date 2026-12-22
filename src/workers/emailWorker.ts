@@ -75,7 +75,12 @@ async function shutdown() {
     console.error("Could not close email worker:", error);
     process.exitCode = 1;
   } finally {
-    transporter.close();
+    try {
+      transporter.close();
+    } catch (error) {
+      console.error("Could not close email transport:", error);
+      process.exitCode = 1;
+    }
   }
 }
 

@@ -121,3 +121,15 @@ test("the worker validates credentials before creating an SMTP transport", () =>
   } });
   assert.equal(created, 1);
 });
+
+test("email worker reports transport close failures without rejecting shutdown", async () => {
+  let closeCalls = 0;
+  const { signals, env, complaints } = loadWorker(undefined, {
+    closeTransport() { closeCalls++; throw new Error("transport close failed"); },
+  });
+  await signals.get("SIGTERM")();
+  await signals.get("SIGINT")();
+  assert.equal(closeCalls, 1);
+  assert.equal(env.exitCode, 1);
+  assert.equal(complaints[0][0], "Could not close email transport:");
+});
