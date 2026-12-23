@@ -7,7 +7,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { Queue } = require("bullmq");
+const { Queue, Worker, QueueEvents } = require("bullmq");
 const ts = require("typescript");
 
 async function freePort() {
@@ -141,4 +141,57 @@ test("email producer rejects before Redis starts and during outages, then recove
   assert.deepEqual(persisted.opts.backoff, { type: "exponential", delay: 1000 });
   assert.deepEqual(persisted.opts.removeOnComplete, { count: 1000 });
   assert.equal(await queue.getWaitingCount(), 1);
+});
+
+test("completed email history is pruned while failed jobs remain inspectable", {
+  timeout: 30000,
+  skip: spawnSync("redis-server", ["--version"]).status !== 0
+    ? "Install redis-server to run the retention integration test" : false,
+}, async (t) => {
+  const port = await freePort();
+  const redis = startRedis(port);
+  let queue, worker, events;
+  t.after(async () => {
+    try {
+      await worker?.close();
+      await events?.close();
+      await queue?.close();
+    } finally {
+      await stopRedis(redis);
+    }
+  });
+  await waitForRedis(redis);
+  const loaded = loadQueue(port);
+  queue = loaded.emailQueue;
+  const connection = { host: "127.0.0.1", port };
+  events = new QueueEvents("emailQueue", { connection });
+  // Fake delivery: no transport is created and no real email is sent.
+  worker = new Worker("emailQueue", async job => {
+    if (job.data.email === "failed@example.test") throw new Error("fake failure");
+  }, { connection, concurrency: 16 });
+  await Promise.all([queue.waitUntilReady(), events.waitUntilReady(), worker.waitUntilReady()]);
+  const failed = await loaded.enqueueEmail("failed@example.test");
+  await assert.rejects(failed.waitUntilFinished(events, 10000), /fake failure/);
+  assert.equal((await queue.getJob(failed.id)).attemptsMade, 3);
+
+  // All jobs go through the production producer with its retention policy.
+  const oldest = await loaded.enqueueEmail("first@example.test");
+  await oldest.waitUntilFinished(events, 5000);
+  // Wait until completion times cannot tie with the oldest job.
+  await delay(20);
+  for (let batch = 0; batch < 20; batch++) {
+    await Promise.all(Array.from({ length: 50 }, () => loaded.enqueueEmail("local@example.test")));
+  }
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const counts = await queue.getJobCounts("waiting", "active", "completed");
+    if (counts.waiting === 0 && counts.active === 0 && counts.completed === 1000) break;
+    await delay(50, undefined, { signal: t.signal });
+  }
+  assert.equal(await queue.getWaitingCount(), 0);
+  assert.equal(await queue.getActiveCount(), 0);
+  assert.equal(await queue.getCompletedCount(), 1000);
+  assert.equal(await queue.getJob(oldest.id), undefined);
+  assert.equal(await failed.getState(), "failed");
+  assert.ok(await queue.getJob(failed.id));
 });
