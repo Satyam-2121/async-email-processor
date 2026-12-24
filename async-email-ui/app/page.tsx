@@ -1,14 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000").replace(/\/+$/, "");
 
 export default function Home() {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState("");
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
-  const sendEmail = async () => {
+  const sendEmail = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setStatus("Queueing email...");
     try {
       const res = await fetch(`${API_URL}/send-email`, {
         method: "POST",
@@ -20,13 +27,18 @@ export default function Home() {
 
       const data = await res.json();
 
-      if (data.success) {
-        setStatus("✅ Email queued successfully");
+      if (res.ok && data.success === true) {
+        setStatus("✅ Email queued successfully (delivery not confirmed)");
+      } else if (res.status === 400) {
+        setStatus("❌ Enter a valid email address");
       } else {
-        setStatus("❌ Failed");
+        setStatus("❌ Queueing not confirmed. Check before retrying.");
       }
-    } catch (error) {
-      setStatus("❌ Cannot connect to API");
+    } catch {
+      setStatus("❌ Queueing not confirmed. Check before retrying.");
+    } finally {
+      inFlight.current = false;
+      setPending(false);
     }
   };
 
@@ -41,26 +53,31 @@ export default function Home() {
           Send emails through Redis + BullMQ
         </p>
 
-        <input
-          type="email"
-          placeholder="Enter email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="w-full p-3 rounded-xl bg-zinc-800 border border-zinc-700 mb-4"
-        />
+        <form onSubmit={sendEmail} aria-busy={pending}>
+          <label htmlFor="recipient" className="block mb-2">Recipient email</label>
+          <input
+            id="recipient"
+            type="email"
+            required
+            disabled={pending}
+            placeholder="Enter email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="w-full p-3 rounded-xl bg-zinc-800 border border-zinc-700 mb-4"
+          />
 
-        <button
-          onClick={sendEmail}
-          className="w-full p-3 rounded-xl bg-white text-black font-semibold"
-        >
-          Send Email
-        </button>
+          <button
+            type="submit"
+            disabled={pending}
+            className="w-full p-3 rounded-xl bg-white text-black font-semibold disabled:opacity-60"
+          >
+            {pending ? "Queueing..." : "Send Email"}
+          </button>
+        </form>
 
-        {status && (
-          <p className="mt-4 text-center">
-            {status}
-          </p>
-        )}
+        <p role="status" className="mt-4 text-center">
+          {status}
+        </p>
       </div>
     </main>
   );
