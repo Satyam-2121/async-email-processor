@@ -102,7 +102,14 @@ test("send-email trims valid addresses, skips invalid input, and reports queue o
     body: JSON.stringify(body),
   });
 
-  for (const body of [{}, { email: 123 }, { email: "bad address@example.org" }]) {
+  for (const body of [
+    {}, { email: 123 }, { email: "bad address@example.org" },
+    { email: "name<recipient@example.org>" },
+    { email: "recipient@example.org,other" },
+    { email: "group:recipient@example.org;" },
+    { email: "recipient(comment)@example.org" },
+    { email: "recipient\x00@example.org" },
+  ]) {
     const response = await submit(body);
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), {
@@ -118,13 +125,17 @@ test("send-email trims valid addresses, skips invalid input, and reports queue o
   });
   assert.deepEqual(addresses, ["test@example.org"]);
 
+  const plus = await submit({ email: "  first.last+tag@example.org " });
+  assert.equal(plus.status, 200);
+  assert.deepEqual(addresses, ["test@example.org", "first.last+tag@example.org"]);
+
   unavailable = true;
   const rejected = await submit({ email: "other@example.org" });
   assert.equal(rejected.status, 503);
   assert.deepEqual(await rejected.json(), {
     success: false, message: "Email service is temporarily unavailable",
   });
-  assert.deepEqual(addresses, ["test@example.org", "other@example.org"]);
+  assert.deepEqual(addresses, ["test@example.org", "first.last+tag@example.org", "other@example.org"]);
 });
 
 

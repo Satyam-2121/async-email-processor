@@ -43,7 +43,7 @@ curl -i -X POST http://localhost:3000/send-email \
   -d '{"email":"you@example.com"}'
 ```
 
-Use an address you control if testing delivery. The response includes a
+Use a single plain email address you control if testing delivery (not a recipient list or display name). The response includes a
 `jobId` when Redis accepts the job. This API has no authentication, so keep
 it private; do not expose it to the internet as-is.
 
