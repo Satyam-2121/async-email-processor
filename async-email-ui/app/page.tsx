@@ -23,6 +23,9 @@ export default function Home() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ email }),
+        // Bound the wait for both headers and the response body. A timeout does
+        // not prove the job was never queued, so do not retry automatically.
+        signal: AbortSignal.timeout(15_000),
       });
 
       const data = await res.json();
