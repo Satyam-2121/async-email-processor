@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useRef, useState } from "react";
+import { requestEmail } from "./email-request.mjs";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000").replace(/\/+$/, "");
 
@@ -17,18 +18,7 @@ export default function Home() {
     setPending(true);
     setStatus("Queueing email...");
     try {
-      const res = await fetch(`${API_URL}/send-email`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ email }),
-        // Bound the wait for both headers and the response body. A timeout does
-        // not prove the job was never queued, so do not retry automatically.
-        signal: AbortSignal.timeout(15_000),
-      });
-
-      const data = await res.json();
+      const { res, data } = await requestEmail(API_URL, email);
 
       if (res.ok && data.success === true) {
         setStatus("✅ Email queued successfully (delivery not confirmed)");
