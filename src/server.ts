@@ -1,4 +1,5 @@
 import cors from "cors";
+import { parseRecipient } from "./recipient";
 import express, { type ErrorRequestHandler } from "express";
 import { emailQueue, enqueueEmail, isEmailQueueReady } from "./queues/emailQueue";
 
@@ -25,14 +26,8 @@ app.use(express.json());
 
 
 app.post("/send-email", async (req, res) => {
-  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
-
-  // Accept one plain mailbox, not Nodemailer's display-name/group/list syntax.
-  // In particular, a comma-separated recipient with only one @ must not pass.
-  if (
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-    /[\x00-\x1f\x7f<>,;:"\\()[\]]/.test(email)
-  ) {
+  const email = parseRecipient(req.body?.email);
+  if (email === null) {
     return res.status(400).json({
       success: false,
       message: "A valid email address is required",

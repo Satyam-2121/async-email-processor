@@ -18,6 +18,7 @@ async function startApi(t, queue) {
   vm.runInNewContext(compiled, {
     exports: {}, process: { env: {}, on() {} }, console: { ...console, error() {} },
     require(name) {
+      if (name === "./recipient") return require("./recipient-fixture.cjs");
       if (name === "express") return fakeExpress;
       if (name === "cors") return require("cors");
       if (name === "./queues/emailQueue") return queue;
@@ -159,6 +160,7 @@ test("shutdown drains the HTTP server before closing the email queue once", asyn
     process: { env: {}, on(signal, handler) { signals.set(signal, handler); } },
     console,
     require(name) {
+      if (name === "./recipient") return require("./recipient-fixture.cjs");
       if (name === "express") return Object.assign(() => app, { json: express.json });
       if (name === "cors") return require("cors");
       if (name === "./queues/emailQueue") return {
@@ -191,6 +193,7 @@ test("the email API still closes the queue after an HTTP shutdown error", async 
     exports: {}, process: simulatedProcess,
     console: { error(...args) { errors.push(args); } },
     require(name) {
+      if (name === "./recipient") return require("./recipient-fixture.cjs");
       if (name === "express") return Object.assign(() => app, { json: express.json });
       if (name === "cors") return require("cors");
       if (name === "./queues/emailQueue") return {

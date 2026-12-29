@@ -35,6 +35,7 @@ function loadWorker(sendMail = async () => {}, hooks = {}) {
     require(name) {
       if (name === "bullmq") return { Worker: FakeWorker, UnrecoverableError };
       if (name === "nodemailer") return { createTransport: (options) => { hooks.createTransport?.(options); return { sendMail, close: () => hooks.closeTransport?.() }; } };
+      if (name === "../recipient") return require("./recipient-fixture.cjs");
       if (name === "../redisConnection") return { redisConnection: {} };
       throw new Error(`Unexpected import: ${name}`);
     },
@@ -132,4 +133,18 @@ test("email worker reports transport close failures without rejecting shutdown",
   assert.equal(closeCalls, 1);
   assert.equal(env.exitCode, 1);
   assert.equal(complaints[0][0], "Could not close email transport:");
+});
+
+test("malformed persisted recipients fail before SMTP and a valid job still works", async () => {
+  const deliveries = [];
+  const { processJob } = loadWorker(async message => { deliveries.push(message); });
+  for (const data of [null, {}, { email: 123 }, { email: "name<recipient@example.test>" },
+    { email: "recipient@example.test,other" }, { email: "recipient\u0000@example.test" }]) {
+    await assert.rejects(() => processJob({ id: "invalid", data }),
+      error => error instanceof UnrecoverableError && error.message === "Invalid email job recipient");
+  }
+  assert.deepEqual(deliveries, []);
+  await processJob({ id: "valid", data: { email: "  test+tag@example.test  " } });
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].to, "test+tag@example.test");
 });

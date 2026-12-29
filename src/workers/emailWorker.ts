@@ -1,6 +1,7 @@
 import { UnrecoverableError, Worker } from "bullmq";
 import nodemailer from "nodemailer";
 import { redisConnection } from "../redisConnection";
+import { parseRecipient } from "../recipient";
 
 const emailUser = process.env.EMAIL_USER?.trim();
 const emailPassword = process.env.EMAIL_PASS;
@@ -23,12 +24,16 @@ const transporter = nodemailer.createTransport({
 const worker = new Worker(
   "emailQueue",
   async (job) => {
+    const email = parseRecipient(job.data?.email);
+    if (email === null) {
+      throw new UnrecoverableError("Invalid email job recipient");
+    }
     console.log("Processing job:", job.id);
 
     try {
       await transporter.sendMail({
         from: emailUser,
-        to: job.data.email,
+        to: email,
         subject: "Test Email from BullMQ",
         text: "Hello! This email was sent asynchronously using Redis + BullMQ.",
       });
