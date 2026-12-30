@@ -7,7 +7,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { Queue, Worker, QueueEvents } = require("bullmq");
+const { Queue, Worker, QueueEvents, UnrecoverableError } = require("bullmq");
 const ts = require("typescript");
 
 async function freePort() {
@@ -194,4 +194,64 @@ test("completed email history is pruned while failed jobs remain inspectable", {
   assert.equal(await queue.getJob(oldest.id), undefined);
   assert.equal(await failed.getState(), "failed");
   assert.ok(await queue.getJob(failed.id));
+});
+
+test("production email worker rejects invalid persisted recipients once on Redis", {
+  timeout: 15000,
+  skip: spawnSync("redis-server", ["--version"]).status !== 0
+    ? "Install redis-server to run the worker integration test"
+    : false,
+}, async (t) => {
+  const port = await freePort();
+  const redis = startRedis(port);
+  const connection = { host: "127.0.0.1", port };
+  let queue, worker, events;
+  const deliveries = [];
+  t.after(async () => {
+    try {
+      await worker?.close();
+      await events?.close();
+      await queue?.close();
+    } finally {
+      await stopRedis(redis);
+    }
+  });
+  await waitForRedis(redis);
+  queue = loadQueue(port).emailQueue;
+  events = new QueueEvents("emailQueue", { connection });
+  class TrackedWorker extends Worker {
+    constructor(...args) {
+      super(...args);
+      worker = this;
+    }
+  }
+  const source = readFileSync(path.join(__dirname, "../src/workers/emailWorker.ts"), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  });
+  vm.runInNewContext(outputText, {
+    exports: {}, Error, process: { env: { EMAIL_USER: "sender@example.test", EMAIL_PASS: "test-only" }, on() {} },
+    console: { log() {}, error() {} },
+    require(name) {
+      if (name === "bullmq") return { Worker: TrackedWorker, UnrecoverableError };
+      if (name === "nodemailer") return { createTransport() {
+        return { async sendMail(message) { deliveries.push(message); }, close() {} };
+      } };
+      if (name === "../redisConnection") return { redisConnection: connection };
+      if (name === "../recipient") return require("./recipient-fixture.cjs");
+      throw new Error("Unexpected import " + name);
+    },
+  });
+  await Promise.all([queue.waitUntilReady(), events.waitUntilReady(), worker.waitUntilReady()]);
+  const bad = await queue.add("send-email", { email: "first@example.test,second@example.test" }, { attempts: 3 });
+  await assert.rejects(bad.waitUntilFinished(events, 5000), /Invalid email job recipient/);
+  const failed = await queue.getJob(bad.id);
+  assert.equal(failed.attemptsMade, 1);
+  assert.equal(await failed.getState(), "failed");
+  assert.deepEqual(deliveries, []);
+  const good = await queue.add("send-email", { email: "valid@example.test" });
+  await good.waitUntilFinished(events, 5000);
+  assert.equal(await good.getState(), "completed");
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].to, "valid@example.test");
 });
