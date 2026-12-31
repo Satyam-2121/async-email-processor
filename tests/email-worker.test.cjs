@@ -139,7 +139,7 @@ test("malformed persisted recipients fail before SMTP and a valid job still work
   const deliveries = [];
   const { processJob } = loadWorker(async message => { deliveries.push(message); });
   for (const data of [null, {}, { email: 123 }, { email: "name<recipient@example.test>" },
-    { email: "recipient@example.test,other" }, { email: "recipient\u0000@example.test" }]) {
+    { email: "recipient@example.test,other" }, { email: "recipient\u0000@example.test" }, { email: "recipient@example.test\r\n" }, { email: "\trecipient@example.test" }]) {
     await assert.rejects(() => processJob({ id: "invalid", data }),
       error => error instanceof UnrecoverableError && error.message === "Invalid email job recipient");
   }

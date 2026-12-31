@@ -110,6 +110,8 @@ test("send-email trims valid addresses, skips invalid input, and reports queue o
     { email: "group:recipient@example.org;" },
     { email: "recipient(comment)@example.org" },
     { email: "recipient\x00@example.org" },
+    { email: "\r\nrecipient@example.org" },
+    { email: "recipient@example.org\t" },
   ]) {
     const response = await submit(body);
     assert.equal(response.status, 400);
