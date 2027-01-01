@@ -196,7 +196,7 @@ test("completed email history is pruned while failed jobs remain inspectable", {
   assert.ok(await queue.getJob(failed.id));
 });
 
-test("production email worker rejects invalid persisted recipients once on Redis", {
+test("production email worker validates recipients and retries only transient SMTP errors on Redis", {
   timeout: 15000,
   skip: spawnSync("redis-server", ["--version"]).status !== 0
     ? "Install redis-server to run the worker integration test"
@@ -207,6 +207,7 @@ test("production email worker rejects invalid persisted recipients once on Redis
   const connection = { host: "127.0.0.1", port };
   let queue, worker, events;
   const deliveries = [];
+  const attempts = new Map();
   t.after(async () => {
     try {
       await worker?.close();
@@ -217,7 +218,8 @@ test("production email worker rejects invalid persisted recipients once on Redis
     }
   });
   await waitForRedis(redis);
-  queue = loadQueue(port).emailQueue;
+  const { emailQueue, enqueueEmail: loadProducer } = loadQueue(port);
+  queue = emailQueue;
   events = new QueueEvents("emailQueue", { connection });
   class TrackedWorker extends Worker {
     constructor(...args) {
@@ -235,7 +237,17 @@ test("production email worker rejects invalid persisted recipients once on Redis
     require(name) {
       if (name === "bullmq") return { Worker: TrackedWorker, UnrecoverableError };
       if (name === "nodemailer") return { createTransport() {
-        return { async sendMail(message) { deliveries.push(message); }, close() {} };
+        return { async sendMail(message) {
+          const count = (attempts.get(message.to) ?? 0) + 1;
+          attempts.set(message.to, count);
+          if (message.to === "temporary@example.test" && count === 1) {
+            throw Object.assign(new Error("Try later"), { responseCode: 421 });
+          }
+          if (message.to === "permanent@example.test") {
+            throw Object.assign(new Error("Mailbox unavailable"), { responseCode: 550 });
+          }
+          deliveries.push(message);
+        }, close() {} };
       } };
       if (name === "../redisConnection") return { redisConnection: connection };
       if (name === "../recipient") return require("./recipient-fixture.cjs");
@@ -254,4 +266,17 @@ test("production email worker rejects invalid persisted recipients once on Redis
   assert.equal(await good.getState(), "completed");
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].to, "valid@example.test");
+
+  const temporary = await loadProducer("temporary@example.test");
+  await temporary.waitUntilFinished(events, 5000);
+  assert.equal((await queue.getJob(temporary.id)).attemptsMade, 2);
+  assert.equal(attempts.get("temporary@example.test"), 2);
+  assert.equal(await temporary.getState(), "completed");
+
+  const permanent = await loadProducer("permanent@example.test");
+  await assert.rejects(permanent.waitUntilFinished(events, 5000), /Mailbox unavailable/);
+  assert.equal((await queue.getJob(permanent.id)).attemptsMade, 1);
+  assert.equal(attempts.get("permanent@example.test"), 1);
+  assert.equal(await permanent.getState(), "failed");
+  assert.deepEqual(deliveries.map(message => message.to), ["valid@example.test", "temporary@example.test"]);
 });
