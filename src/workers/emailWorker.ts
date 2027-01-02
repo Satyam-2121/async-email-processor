@@ -50,7 +50,7 @@ const worker = new Worker(
       throw error;
     }
 
-    console.log("Email sent!");
+    console.log(`Email job ${job.id} accepted by SMTP (inbox delivery unconfirmed)`);
   },
   { connection: redisConnection }
 );

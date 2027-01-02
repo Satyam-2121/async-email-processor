@@ -2,7 +2,8 @@
 
 An Express API queues email jobs in Redis through BullMQ. A separate worker sends
 the emails through Gmail SMTP. A job ID acknowledges that the request was queued,
-not that the email arrived.
+not that the email arrived. A completed worker job means the SMTP server accepted
+the message, not that it reached the recipient’s inbox.
 
 ## Run locally
 

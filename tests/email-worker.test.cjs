@@ -11,7 +11,7 @@ const { UnrecoverableError } = require("bullmq");
 function loadWorker(sendMail = async () => {}, hooks = {}) {
   const signals = new Map();
   const env = { env: { EMAIL_USER: "sender@example.com", EMAIL_PASS: "test-only", ...hooks.env }, on(signal, fn) { signals.set(signal, fn); } };
-  const complaints = [];
+  const complaints = [], logs = [];
   let worker, processJob;
   class FakeWorker extends EventEmitter {
     constructor(queue, processor) {
@@ -31,7 +31,7 @@ function loadWorker(sendMail = async () => {}, hooks = {}) {
     exports: {},
     Error,
     process: env,
-    console: { log() {}, error(...args) { complaints.push(args); } },
+    console: { log(...args) { logs.push(args); }, error(...args) { complaints.push(args); } },
     require(name) {
       if (name === "bullmq") return { Worker: FakeWorker, UnrecoverableError };
       if (name === "nodemailer") return { createTransport: (options) => { hooks.createTransport?.(options); return { sendMail, close: () => hooks.closeTransport?.() }; } };
@@ -41,7 +41,7 @@ function loadWorker(sendMail = async () => {}, hooks = {}) {
     },
   });
 
-  return { worker, processJob, complaints, signals, env };
+  return { worker, processJob, complaints, signals, env, logs };
 }
 
 test("the email worker handles Redis connection error events", () => {
@@ -147,4 +147,11 @@ test("malformed persisted recipients fail before SMTP and a valid job still work
   await processJob({ id: "valid", data: { email: "  test+tag@example.test  " } });
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].to, "test+tag@example.test");
+});
+
+test("worker reports SMTP acceptance without claiming inbox delivery", async () => {
+  const { processJob, logs } = loadWorker();
+  await processJob({ id: "fixture", data: { email: "test@example.test" } });
+  assert.ok(logs.some(entry => entry.join(" ").includes("fixture accepted by SMTP (inbox delivery unconfirmed)")));
+  assert.ok(!logs.some(entry => /Email sent!/.test(entry.join(" "))));
 });
